@@ -63,3 +63,125 @@ media_changed;用于检测可移动设备的介质是否被更换，如果更换
 revalidate_disk;当介质被更换时，上层内核组件调用该函数，使驱动有机会对设备重新进行一些初始化操作。
 getgeo: 向上层返回一些块设备的几何结构信息，如磁头数、柱面数、总的扇区数等。
 格式化的软件会用到这些参数，如前面提到的 fdisk。和字符设备不同的是，在操作方法集合中并没有包含与读、写相关的操作，实际上这些操作是通过请求队列和与之绑定的请求处理函数来完成的，后面我们会详细谈到这一点。
+
+## eMMC设备驱动
+
+Linux MMC子系统三层架构:
+- Host控制器驱动（初始化SoC MMC控制器、注册mmc_host_ops）;
+- MMC Core（发送CMD0/1/2/3/9完成设备识别与CID/CSD/EXT_CSD读取）;
+- mmc_blk块设备层（将文件系统bio请求翻译为CMD17/18/24/25读写命令）。
+  
+需要动手写的：
+Host控制器驱动（上述第一项）
+唯一与具体 SoC 硬件相关的层级，负责操作控制器寄存器、配置时钟/DMA/中断、实现 struct mmc_host_ops 回调。当你为特定平台实现 eMMC 驱动时，本质上是在实现 Host 层。只要 Host 驱动正确实现了 mmc_host_ops 接口并注册到 Core 层，通用的 Block 层和 Core 层就会自动接管后续的协议交互和块设备创建，无需任何修改。
+
+Linux内核的MMC子系统提供了框架，但SoC内部的MMC/SD控制器寄存器怎么操作、时钟怎么配、DMA怎么设、中断怎么处理，这些是芯片厂商或BSP工程师需要实现的。
+- 需要在 `drivers/mmc/host/` 目录下，针对你的平台编写一个平台驱动（Platform Driver），核心是：
+- 实现 `struct mmc_host_ops` 中的回调函数，比如 `request`（发送命令）、`set_ios`（设置时钟/总线宽度）等。
+- 在`probe`函数中申请寄存器资源、时钟、中断，调用 `mmc_alloc_host` 和 `mmc_add_host` 注册到MMC子系统。
+- 在`remove`函数中释放资源、注销中断、调用 `mmc_remove_host` 删除设备。
+- 添加 `mmc_host_driver` 到 `mmc_host_drivers` 链表，这样MMC子系统才能找到你的驱动。
+
+实现或移植工作主要包含：
+Host 驱动开发/适配：实现或修改 drivers/mmc/host/ 下的控制器驱动（如 `sdhci-of-dwcmshc.c、mtk-sd.c `等），核心是完善 `request、set_ios、get_cd` 等回调函数。
+设备树配置：在 `.dts/.dtsi` 中定义控制器节点，包括 compatible、reg、interrupts、clocks、bus-width、supports-emmc、no-sd 等属性。
+内核配置（Kconfig）：启用对应的 Host 控制器驱动选项（如 CONFIG_MMC_SDHCI_OF_DWCMSHC）。
+上述所有工作均不涉及 drivers/mmc/block/ 目录下的代码。
+
+不需要动手写的：
+-  Core层（drivers/mmc/core/）：实现 MMC/eMMC 协议栈、卡识别、状态机、命令封装。这也是硬件无关的通用协议实现。负责发送CMD0/CMD1/CMD2/CMD3/CMD9等标准命令完成设备识别，以及后续的协议交互。这部分是内核通用代码，已经实现了eMMC/SD/SDIO的标准协议流程。不需要重新写一套发命令的逻辑，而是确保的Host驱动能正确响应Core层发起的请求。
+
+- Block层（drivers/mmc/core/block.c）：把文件系统的bio请求翻译成eMMC的CMD17/18/24/25，并管理请求队列。负责将 eMMC 抽象为标准块设备（/dev/mmcblk0），处理文件系统请求、I/O 调度、分区管理等。这部分代码是硬件无关的通用逻辑，由内核统一维护。
+
+现在drivers/mmc/block目录已经没有了，都合并到core/block.c， 包括ioctl 函数也合并到core/block.c中。
+尽管 ioctl 代码物理位置上在 core/block.c，但它的性质依然是硬件无关的通用逻辑：
+它只负责将用户空间的 ioctl 参数解析为 struct mmc_request，然后交给 Core 层下发；
+它不直接操作任何控制器寄存器；
+只要你的 Host 驱动正确实现了 struct mmc_host_ops，这些 ioctl 函数就能自动工作，无需修改。
+
+可以简化理解成
+```text
+文件系统
+  → block 层
+    → core 层（协议、命令、状态机）
+      → host 层（寄存器、DMA、中断）
+        → MMC/SD/eMMC 硬件
+          → MMC/SD/eMMC 硬件控制器
+```
+
+还需要做的：设备树配置
+除了Host驱动，你通常还需要在设备树（.dts）中描述eMMC控制器的硬件信息：寄存器基地址、中断号、时钟、引脚复用（pinctrl）、总线宽度（bus-width）、是否非可移除（non-removable）等。这些信息会被Host驱动解析，用来正确初始化硬件。
+
+**何时才需要关注 Block 层**
+仅在以下极少数特殊场景下，才可能需要修改或深入理解 Block 层：
+eMMC 设备有非标准的分区布局或自定义 ioctl 命令；
+需要支持内核尚未实现的 eMMC 新特性（如新的 CQE 扩展、特殊 RPMB 访问方式）；
+调试块设备层面的性能问题或数据完整性问题。
+对于常规的 eMMC 控制器驱动实现或平台移植，Block 层是完全透明的。
+
+简单来说，
+eMMC在Linux下分三层：Host驱动、Core层、Block层。工作集中在Host控制器驱动的适配——针对SoC的MMC控制器实现mmc_host_ops回调，并配置设备树（时钟、引脚、总线宽度），让内核的MMC Core能正确识别板载eMMC并创建/dev/mmcblk节点。Core层和Block层是内核通用代码，负责标准协议交互和块设备抽象，不需要重写，但我理解它们的流程，调试时能顺着调用链定位问题。
+
+见示例： https://android.googlesource.com/kernel/common.git/+/3ad2f3fbb961429d2aa627465ae4829758bc7e07/drivers/mmc/host/mmci.c#2
+
+eMMC设备驱动开发，需要了解的几个核心数据结构如下。
+
+```c
+struct mmc_host {}  mmc_host结构
+struct mmc_card {}  mmc_card结构
+struct mmc_driver {}  mmc_driver结构
+struct mmc_part {}  mmc_part结构
+struct mmc_part_map {}  mmc_part_map结构
+struct mmc_part_type {}  mmc_part_type结构
+struct mmc_part_type_map {}  mmc_part_type_map结构
+struct mmc_part_type_map_entry {}  mmc_part_type_map_entry结构
+struct mmc_part_type_map_entry_range {}  mmc_part_type_map_entry_range结构
+struct mmc_part_type_map_entry_range_entry {}  mmc_part_type_map_entry_range_entry结构
+struct mmc_part_type_map_entry_range_entry_range {}  mmc_part_type_map_entry_range_entry_range结构
+```
+
+主要的头文件在：
+/usr/src/linux-headers-6.8.0-31/include/linux/mmc
+
+
+## 头文件及驱动实现
+这两个目录都属于 Linux 内核头文件包，但分工不同：**`drivers/mmc` 里放的是 MMC 子系统的驱动实现源码，`include/mmc` 里放的是 MMC 子系统对外暴露的接口和数据结构声明。**
+
+### `/usr/src/linux-headers-6.8.0-31/drivers/mmc`
+
+这个目录对应内核源码树里的 `drivers/mmc`，是 MMC/SD/eMMC/SDIO 子系统的**驱动实现目录**。
+
+它通常包含：
+
+- **core/**：MMC 协议核心逻辑，负责卡识别、初始化、命令发送、状态机、电压切换等。
+- **host/**：具体主机控制器驱动，例如 sdhci、dw_mmc、mtk-sd 等，负责操作 SoC 上的 MMC 控制器寄存器。
+- **block/ 或 card/**：把 MMC/SD/eMMC 设备抽象成块设备，比如生成 `/dev/mmcblk0`。
+
+简单说，这里是“**怎么做**”：MMC 命令怎么发、卡怎么识别、控制器寄存器怎么操作、块设备怎么注册。
+
+### `/usr/src/linux-headers-6.8.0-31/include/mmc`
+
+这个目录对应内核源码里的 `include/linux/mmc`，是 MMC 子系统的**公共头文件目录**。
+
+里面通常是 `.h` 文件，例如：
+
+- `host.h`：定义 `struct mmc_host`、`struct mmc_host_ops`、`struct mmc_ios` 等控制器相关结构。
+- `card.h`：定义 `struct mmc_card`、卡类型、状态、EXT_CSD 等卡相关结构。
+- `core.h`：定义 `struct mmc_command`、`struct mmc_data`、`struct mmc_request` 等请求与命令结构。
+
+这些头文件不实现具体逻辑，只提供**结构体、宏、函数声明和接口定义**，供驱动代码或其他内核模块包含使用。
+
+### 两者的关系
+
+可以这样理解：
+
+| 目录 | 性质 | 作用 |
+|---|---|---|
+| `drivers/mmc` | 驱动实现 | 实现 MMC/SD/eMMC/SDIO 的具体逻辑 |
+| `include/mmc` | 接口声明 | 提供 MMC 子系统的数据结构和 API 声明 |
+
+如果你是在编译外置内核模块、阅读 MMC 驱动，或者调试 eMMC/SD 相关问题，通常需要同时看这两处：**`include/mmc` 告诉你有哪些结构体和接口，`drivers/mmc` 告诉你这些接口具体是怎么实现的。**
+
+---
+如果你正在编写外置MMC驱动模块或排查驱动加载问题，需要我帮你梳理具体的代码示例或排查步骤吗？
+

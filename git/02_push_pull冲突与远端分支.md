@@ -15,6 +15,8 @@
 - [#A03 在github主页上怎么把嘚fault branch从main改成另外一个分支？](#qA03)
 - [#A04 我在settings-branches中只看到了branch protection rules](#qA04)
 - [#A05 我在github上的一个仓库里有很多branches，我用git clone 这个仓库的时候怎么把所有branches的…](#qA05)
+- [#A06 本地git仓库没有和远端同步，造成本地的修改不能push到远端，这是我想reset本地把本地的commit 和add全部回滚，然后再重新git pull后再提交。怎么把commit， add撤销呢](#qA06)
+
 
 ---
 
@@ -388,6 +390,45 @@ git checkout -b feature-branch origin/feature-branch
 - 如果要一次性创建所有本地分支，可以使用上面提供的循环命令
 
 推荐使用**方法一**，按需 checkout 你需要的分支，这样更节省时间和空间！
+
+你的需求是：**撤销本地所有 commit 和 add，让工作区回到干净状态，然后重新 pull 再提交**。最直接的方式是用 `git reset --hard` 配合远程分支，一步到位。
+
+### 推荐操作：直接硬重置到远程状态
+## #A06 本地git仓库没有和远端同步，造成本地的修改不能push到远端，这是我想reset本地把本地的commit 和add全部回滚，然后再重新git pull后再提交。怎么把commit， add撤销呢
+
+如果你确定本地这些修改**全部不要了**，想完全以远程为准重新开始，按顺序执行：
+
+```bash
+# 1. 先确认当前状态，看看有哪些提交和暂存
+git status
+
+# 2. 硬重置到远程分支（假设是 origin/main 或 origin/master）
+git reset --hard origin/main
+```
+
+这一步会同时完成三件事：
+*   撤销你本地**所有**尚未推送的 commit（分支指针回退到远程位置）。
+*   清空暂存区（add 的记录消失）。
+*   丢弃工作区里所有已跟踪文件的修改。
+
+执行后你的本地仓库就和远程分支完全一致了。之后直接 `git pull`（或重新修改后再 add/commit）即可。
+
+> 如果你不确定远程分支名，先跑 `git branch -r` 看看，常见的是 `origin/main` 或 `origin/master`。
+
+### 如果你只想撤销 commit 和 add，但想保留代码改动
+
+万一你只是想把提交拆开重做，**不想丢掉自己写的代码**，就把 `--hard` 换成 `--soft`：
+
+```bash
+git reset --soft origin/main
+```
+
+效果是：commit 没了，但所有改动都退回到**暂存区**（add 的状态还在）。如果你连暂存也要退掉，再用 `git restore --staged .` 或 `git reset .`。
+
+### ⚠️ 关键提醒
+
+`git reset --hard` 会**永久丢弃**工作区里未提交的改动，且无法通过 `git status` 找回。执行前务必确认你本地没有**既没 commit 也没 stash** 的重要代码。如果不放心，可以先跑 `git stash` 把当前改动存起来，再执行硬重置。
+
 
 [↑ 回到顶部](#top) ｜ [« 返回总索引](./README.md)
 

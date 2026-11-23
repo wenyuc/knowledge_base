@@ -49,6 +49,9 @@ git init
 # 3. 添加所有文件到暂存区
 git add .
 
+如果项目目录为空，要先创建一个文件如
+echo "# math sketch"> README.md
+
 # 4. 第一次提交
 git commit -m "Initial commit"
 ```
