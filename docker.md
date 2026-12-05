@@ -8,13 +8,15 @@ run web-ui from docker
 
 查看下载缓存：部分下载的层（处于未完成状态）可能会被 Docker 存放在缓存目录中。你可以通过以下命令查看下载进度和缓存：
 
-bash
+```bash
 docker system df
+```
 这个命令会显示镜像、容器和构建缓存 (Build Cache) 占用的空间。
 清理不完整的下载：如果你想彻底清理所有未完成的下载缓存和临时文件，可以运行：
 
-bash
+```bash
 docker system prune
+```
 这个命令会删除所有停止的容器、未使用的网络、悬挂的镜像和构建缓存。加上 -a 参数还会删除更多未使用的镜像。
 
 ## 检查现有的容器
@@ -24,6 +26,7 @@ docker system prune
 docker ps -a
 
 docker rm -f <容器ID或名称>
+docker rmi -f <镜像ID或名称>
 ```
 
 ## 创建一个持久化的Ubuntu开发环境
@@ -124,6 +127,44 @@ UID_MIN, UID_MAX参数在配置文件/etc/login.defs中定义
 ### 安装标准c/c++开发环境
 ```bash
 apt install -y build-essential gdb cmake lldb #apt不会保留cache
+apt install -y flex bison libssl-dev libelf-dev libncurses-dev bc dwarves #其他内核编译必须的依赖包
 ```
+这些包提供了词法/语法分析器、加密库、ELF 操作库以及 menuconfig 界面所需的 ncurses 库。
 
 ### 安装git client
+```bash
+apt install -y git
+```
+然后将一个可用的.netrc文件复制到～/.netrc
+
+### 将过程保存为Dockerfile
+```bash
+mkdir ~/.docker_build
+cd ~/.docker_build
+mv ../Dockerfile .
+docker build -t ubuntu-dev .  #-t指定镜像名,上下文是当前目录的Dockerfile
+```
+
+### 编译 x86-64 内核验证环境
+```bash
+# 下载内核源码（选一个稳定版本即可）
+git clone --depth 1 --branch v6.6 https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
+cd linux
+
+# 使用当前机器的配置作为基础
+make defconfig
+
+# 编译（-j 后接核心数加速）
+make -j$(nproc)
+```
+编译完成后，`arch/x86/boot/bzImage` 就是可引导的内核镜像。
+
+### 用QEMU验证刚编好的内核镜像
+用 QEMU 快速验证刚编译好的 bzImage，最直接的方式是配合一个极简的 initramfs 启动。这样不需要安装完整的发行版，几秒钟就能看到内核启动日志和 shell。
+
+安装QUMU和必要的依赖包
+```bash
+sudo apt install qemu-system-x86 busybox-static cpio -y
+```
+`busybox-static` 用来制作一个包含基本命令的微型根文件系统，`cpio` 用于打包。
+
