@@ -80,6 +80,12 @@ docker exec -it ubuntu-dev /bin/bash #-i 保持标准输入打开，-t 分配伪
 ```text
 root@ubuntu-dev:/#
 ```
+检查ubuntu虚拟机版本
+```bash
+cat /etc/os-release
+检查VERSION_ID
+```
+
 ### 安装openssh-server
 
 ```bash
@@ -271,3 +277,27 @@ BusyBox 之所以能保持极小体积（通常只有几百 KB 到几 MB），�
 一个能启动的内核，需要一个“用户空间”来运行初始化脚本和提供交互 shell。如果放入完整的 GNU Coreutils（即 Ubuntu 里那些功能齐全的 `ls`、`mount` 等），体积会迅速膨胀。
 
 BusyBox 的精简版本舍弃了不常用的高级选项，但保留了核心功能，行为与完整版基本一致。这让它非常适合放进内存中的 `initramfs`。BusyBox 官方文档也提到，要搭建一个可运行的系统，基本只需要内核、BusyBox，再加上 `/dev` 和 `/etc` 里的一些配置文件。
+
+### QEMU (Quick Emulator)
+QEMU 是一个通用的、开源的**机器模拟器与虚拟化工具**。简单来说，它可以用软件模拟出一台完整的计算机（包括 CPU、内存和各种外设），让你在当前电脑上运行原本为其他硬件或架构设计的操作系统和程序。
+
+两种主要工作模式
+结合你目前的内核验证场景，QEMU 主要有两种用法：
+
+*   **系统模拟 (System Emulation)**：这是你正在用的模式。它模拟一整台机器，让你能启动一个完整的操作系统（比如你编译的 Linux 内核）。即使你的宿主机是 x86-64，它也能通过动态翻译，模拟出 ARM 环境来运行 ARM 程序。
+*   **用户模式模拟 (User Mode Emulation)**：这种模式下，QEMU 只模拟 CPU 和系统调用，让你能在一种架构（如 x86）上直接运行另一种架构（如 ARM）编译的单个 Linux 程序，通常用于跨平台开发测试。
+
+与当前工作的关联
+在之前用 `qemu-system-x86_64` 启动 `bzImage` 和 `initramfs` 时，QEMU 就是在做**系统模拟**：它虚拟出了一台足够运行 Linux 内核的 x86-64 电脑。由于没有使用硬件加速（如 KVM），它完全通过软件指令翻译来运行内核，所以你能看到完整的启动日志。这种纯软件模拟的方式通用性最强，也为你后续模拟 ARM 环境（比如 STM32MP1）验证内核打下了基础。
+
+性能与定位
+QEMU 是一个功能强大的底层工具。当它在 Linux 上配合 KVM 内核模块使用时，可以直接利用宿主机的硬件虚拟化能力，让虚拟机的性能接近原生。不过，在你目前的开发验证场景中，纯模拟模式已经完全够用。
+
+### 安装stm32f407zg bootloader+freertos编译链
+```bash
+apt update
+apt install -y gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi libnewlib-doc
+dpkg -L gcc-arm-none-eabi | grep /lib/ | xargs ls -l
+dpkg -L gcc-arm-none-eabi | grep /include/ | xargs ls -l
+apt install -y gdb-multiarch
+```
