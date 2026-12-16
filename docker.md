@@ -90,7 +90,7 @@ cat /etc/os-release
 
 ```bash
 apt-get update && apt-get install -y openssh-server vim
-```
+ ```
 修改/etc/ssh/sshd_config
 ```text
 PermitRootLogin yes
@@ -130,6 +130,12 @@ wenyuc@ubuntu-dev:~$ id -g
 20
 UID_MIN, UID_MAX参数在配置文件/etc/login.defs中定义
 ```
+### 通过ssh连接到容器
+```bash
+ssh -p 2222 wenyuc@localhost
+```
+wenyuc@localhost's password:
+Welcome to Ubuntu 26.04.1 LTS (GNU/Linux 7.0.14-linuxkit x86_64)
 
 ### 安装标准c/c++开发环境
 ```bash
@@ -155,6 +161,7 @@ docker build -t ubuntu-dev .  #-t指定镜像名,上下文是当前目录的Dock
 ### 编译 x86-64 内核验证环境
 ```bash
 # 下载内核源码（选一个稳定版本即可）
+cd ~/work
 git clone --depth 1 --branch v6.6 https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
 cd linux
 
